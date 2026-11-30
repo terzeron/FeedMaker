@@ -83,7 +83,7 @@ def replace_img_tag(match: re.Match[str], *, crawler: Crawler, feed_img_dir_path
 
 def main() -> int:
     feed_dir_path = Path.cwd()
-    quality = 75
+    quality = 80
     keep_img_meta_only: bool = False
 
     optlist, args = getopt.getopt(sys.argv[1:], "f:q:", ["keep-img-meta-only"])

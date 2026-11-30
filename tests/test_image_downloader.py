@@ -4,11 +4,13 @@
 
 import unittest
 import tempfile
-from unittest.mock import patch, MagicMock, mock_open
+from unittest.mock import patch, MagicMock
 from pathlib import Path
 from base64 import b64encode
+from io import BytesIO
+from typing import Optional
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
 from utils.image_downloader import ImageDownloader
 from bin.feed_maker_util import FileManager
@@ -37,17 +39,17 @@ class TestDownloadImageCacheHit(unittest.TestCase):
         mock_cache_path = MagicMock(spec=Path)
         mock_cache_path.is_file.return_value = True
         mock_cache_path.stat.return_value = MagicMock(st_size=1024)
-        mock_cache_path.suffix = ".webp"
-        mock_cache_path.name = "abc123.webp"
+        mock_cache_path.suffix = ".jpg"
+        mock_cache_path.name = "abc123.jpg"
         mock_fm.get_cache_file_path.return_value = mock_cache_path
-        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc123.webp"
+        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc123.jpg"
 
         feed_dir = MagicMock(spec=Path)
         feed_dir.name = "feed"
 
         path, url = ImageDownloader.download_image(crawler, feed_dir, "http://example.com/photo.jpg")
         self.assertEqual(path, mock_cache_path)
-        self.assertEqual(url, "http://img.example.com/feed/abc123.webp")
+        self.assertEqual(url, "http://img.example.com/feed/abc123.jpg")
         crawler.run.assert_not_called()
 
 
@@ -56,7 +58,7 @@ class TestDownloadImageExtensionlessCacheHit(unittest.TestCase):
 
     @patch("utils.image_downloader.FileManager")
     @patch("utils.image_downloader.Env")
-    def test_extensionless_cache_is_converted_to_webp(self, mock_env: MagicMock, mock_fm: MagicMock) -> None:
+    def test_extensionless_cache_is_converted_to_jpg(self, mock_env: MagicMock, mock_fm: MagicMock) -> None:
         mock_env.get.return_value = "http://img.example.com"
         mock_fm.get_cache_url.side_effect = lambda prefix, url, suffix="": f"{prefix}/abc123{suffix}"
 
@@ -64,122 +66,88 @@ class TestDownloadImageExtensionlessCacheHit(unittest.TestCase):
             feed_dir = Path(tmp) / "feed"
             feed_dir.mkdir()
             raw = feed_dir / "abc123"  # 확장자 없는 캐시 파일
-            Image.new("RGB", (10, 10), "red").save(raw, "JPEG")
+            Image.new("RGB", (10, 10), "red").save(raw, "PNG")
             mock_fm.get_cache_file_path.return_value = raw
 
             crawler = MagicMock()
-            path, url = ImageDownloader.download_image(crawler, feed_dir, "http://example.com/photo.jpg")
+            path, url = ImageDownloader.download_image(crawler, feed_dir, "http://example.com/photo.png")
 
-            self.assertEqual(path, feed_dir / "abc123.webp")
-            self.assertTrue((feed_dir / "abc123.webp").is_file())
+            self.assertEqual(path, feed_dir / "abc123.jpg")
+            with Image.open(feed_dir / "abc123.jpg") as img:
+                self.assertEqual(img.format, "JPEG")
             self.assertFalse(raw.exists())
-            self.assertEqual(url, "http://img.example.com/feed/abc123.webp")
+            self.assertEqual(url, "http://img.example.com/feed/abc123.jpg")
             crawler.run.assert_not_called()
 
 
-class TestDownloadImageWebpCacheHit(unittest.TestCase):
-    @patch("utils.image_downloader.FileManager")
+class TestDownloadImageLegacyWebpCache(unittest.TestCase):
+    """예전에 만든 .webp 캐시는 재사용하지 않고 다시 받아 .jpg로 만든다. 옛 HTML이 가리키는 .webp는 남긴다."""
+
     @patch("utils.image_downloader.Env")
-    def test_converted_webp_cache_hit_returns_webp(self, mock_env: MagicMock, mock_fm: MagicMock) -> None:
-        crawler = MagicMock()
+    def test_legacy_webp_is_not_reused(self, mock_env: MagicMock) -> None:
         mock_env.get.return_value = "http://img.example.com"
+        img_url = "http://example.com/photo.jpg"
 
-        mock_cache_path = MagicMock(spec=Path)
-        mock_cache_path.is_file.return_value = False
-        mock_webp_path = MagicMock(spec=Path)
-        mock_webp_path.is_file.return_value = True
-        mock_webp_path.stat.return_value = MagicMock(st_size=2048)
-        mock_cache_path.with_suffix.return_value = mock_webp_path
-        mock_fm.get_cache_file_path.return_value = mock_cache_path
-        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc123.webp"
+        with tempfile.TemporaryDirectory() as tmp:
+            feed_dir = Path(tmp)
+            cache_path = FileManager.get_cache_file_path(feed_dir, img_url)
+            legacy_webp = cache_path.with_suffix(".webp")
+            Image.new("RGB", (10, 10), "red").save(legacy_webp, "WEBP")
 
-        feed_dir = MagicMock(spec=Path)
-        feed_dir.name = "feed"
+            def download(_url: str, download_file: Path) -> tuple[bool, None, None]:
+                Image.new("RGB", (10, 10), "blue").save(download_file, "PNG")
+                return True, None, None
 
-        path, url = ImageDownloader.download_image(crawler, feed_dir, "http://example.com/photo.jpg")
+            crawler = MagicMock()
+            crawler.run.side_effect = download
+            path, url = ImageDownloader.download_image(crawler, feed_dir, img_url)
 
-        self.assertEqual(path, mock_webp_path)
-        self.assertEqual(url, "http://img.example.com/feed/abc123.webp")
-        mock_cache_path.with_suffix.assert_called_once_with(".webp")
-        self.assertEqual(".webp", mock_fm.get_cache_url.call_args.kwargs["suffix"])
-        crawler.run.assert_not_called()
+            crawler.run.assert_called_once()
+            self.assertEqual(path, cache_path.with_suffix(".jpg"))
+            assert url is not None
+            self.assertTrue(url.endswith(".jpg"))
+            self.assertTrue(legacy_webp.is_file())
 
 
 class TestDownloadImageBase64(unittest.TestCase):
-    @patch("utils.image_downloader.ImageDownloader.convert_image_format")
-    @patch("utils.image_downloader.FileManager")
     @patch("utils.image_downloader.Env")
-    def test_base64_png_converts_to_webp(self, mock_env: MagicMock, mock_fm: MagicMock, mock_convert: MagicMock) -> None:
+    def _download_data_uri(self, fmt: str, mime: str, mock_env: MagicMock) -> tuple[Path, Optional[Path], Optional[str]]:
         mock_env.get.return_value = "http://img.example.com"
-        crawler = MagicMock()
+        buf = BytesIO()
+        Image.new("RGB", (10, 10), "red").save(buf, fmt)
+        data_uri = f"data:image/{mime};base64,{b64encode(buf.getvalue()).decode()}"
+        feed_dir = Path(self._tmp.name)
+        path, url = ImageDownloader.download_image(MagicMock(), feed_dir, data_uri)
+        return FileManager.get_cache_file_path(feed_dir, data_uri), path, url
 
-        mock_cache_path = MagicMock(spec=Path)
-        mock_cache_path.is_file.return_value = False
-        mock_cache_path.stat.return_value = MagicMock(st_size=0)
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
 
-        mock_webp_miss = MagicMock(spec=Path)
-        mock_webp_miss.is_file.return_value = False
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
 
-        mock_converted = MagicMock(spec=Path)
-        mock_converted.is_file.return_value = True
-        mock_converted.suffix = ".webp"
-        # .png 임시 경로와 같은 mock이므로 캐시 확인 단계에서는 빈 파일로 보이게 한다
-        mock_converted.stat.return_value = MagicMock(st_size=0)
+    def test_base64_png_converts_to_jpg(self) -> None:
+        cache_path, path, url = self._download_data_uri("PNG", "png")
+        self.assertEqual(path, cache_path.with_suffix(".jpg"))
+        assert url is not None
+        self.assertTrue(url.endswith(".jpg"))
+        self.assertFalse(cache_path.with_suffix(".png").exists())
 
-        def with_suffix_fn(s):
-            if s in (".webp", ".jpg"):
-                return mock_webp_miss
-            return mock_converted
+    def test_base64_webp_converts_to_jpg(self) -> None:
+        cache_path, path, _ = self._download_data_uri("WEBP", "webp")
+        self.assertEqual(path, cache_path.with_suffix(".jpg"))
+        assert path is not None
+        with Image.open(path) as img:
+            self.assertEqual(img.format, "JPEG")
+        self.assertFalse(cache_path.with_suffix(".webp").exists())
 
-        mock_cache_path.with_suffix.side_effect = with_suffix_fn
-
-        mock_fm.get_cache_file_path.return_value = mock_cache_path
-        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc.webp"
-        mock_convert.return_value = mock_converted
-
-        png_data = b64encode(b"\x89PNG\r\n\x1a\nfake").decode()
-        data_uri = f"data:image/png;base64,{png_data}"
-
-        feed_dir = MagicMock(spec=Path)
-        feed_dir.name = "feed"
-
-        m = mock_open()
-        with patch("builtins.open", m):
-            path, url = ImageDownloader.download_image(crawler, feed_dir, data_uri)
-
-        mock_convert.assert_called_once_with(mock_converted, quality=75)
-        self.assertEqual(path, mock_converted)
-
-    @patch("utils.image_downloader.FileManager")
-    @patch("utils.image_downloader.Env")
-    def test_base64_webp_skips_conversion(self, mock_env: MagicMock, mock_fm: MagicMock) -> None:
-        mock_env.get.return_value = "http://img.example.com"
-        crawler = MagicMock()
-
-        mock_cache_path = MagicMock(spec=Path)
-        mock_cache_path.is_file.return_value = False
-        mock_cache_path.stat.return_value = MagicMock(st_size=0)
-
-        mock_webp_path = MagicMock(spec=Path)
-        mock_webp_path.is_file.return_value = False
-        mock_webp_path.suffix = ".webp"
-        mock_cache_path.with_suffix.return_value = mock_webp_path
-
-        mock_fm.get_cache_file_path.return_value = mock_cache_path
-        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc.webp"
-
-        webp_data = b64encode(b"RIFFxxxxWEBPfake").decode()
-        data_uri = f"data:image/webp;base64,{webp_data}"
-
-        feed_dir = MagicMock(spec=Path)
-        feed_dir.name = "feed"
-
-        m = mock_open()
-        with patch("builtins.open", m):
-            path, url = ImageDownloader.download_image(crawler, feed_dir, data_uri)
-
-        self.assertEqual(path, mock_webp_path)
-        self.assertIsNotNone(url)
+    def test_base64_jpg_is_reencoded_in_place(self) -> None:
+        cache_path, path, _ = self._download_data_uri("JPEG", "jpg")
+        self.assertEqual(path, cache_path.with_suffix(".jpg"))
+        assert path is not None
+        with Image.open(path) as img:
+            self.assertEqual(img.format, "JPEG")
+            self.assertEqual(img.size, (10, 10))
 
 
 class TestDownloadImageHTTP(unittest.TestCase):
@@ -194,17 +162,17 @@ class TestDownloadImageHTTP(unittest.TestCase):
         mock_cache_path = MagicMock(spec=Path)
         mock_cache_path.is_file.return_value = False
         mock_cache_path.stat.return_value = MagicMock(st_size=0)
-        mock_webp_miss = MagicMock(spec=Path)
-        mock_webp_miss.is_file.return_value = False
-        mock_cache_path.with_suffix.return_value = mock_webp_miss
+        mock_cache_miss = MagicMock(spec=Path)
+        mock_cache_miss.is_file.return_value = False
+        mock_cache_path.with_suffix.return_value = mock_cache_miss
 
         mock_converted = MagicMock(spec=Path)
         mock_converted.is_file.return_value = True
-        mock_converted.suffix = ".webp"
+        mock_converted.suffix = ".jpg"
         mock_convert.return_value = mock_converted
 
         mock_fm.get_cache_file_path.return_value = mock_cache_path
-        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc.webp"
+        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc.jpg"
 
         feed_dir = MagicMock(spec=Path)
         feed_dir.name = "feed"
@@ -225,17 +193,17 @@ class TestDownloadImageHTTP(unittest.TestCase):
         mock_cache_path = MagicMock(spec=Path)
         mock_cache_path.is_file.return_value = False
         mock_cache_path.stat.return_value = MagicMock(st_size=0)
-        mock_webp_miss = MagicMock(spec=Path)
-        mock_webp_miss.is_file.return_value = False
-        mock_cache_path.with_suffix.return_value = mock_webp_miss
+        mock_cache_miss = MagicMock(spec=Path)
+        mock_cache_miss.is_file.return_value = False
+        mock_cache_path.with_suffix.return_value = mock_cache_miss
 
         mock_converted = MagicMock(spec=Path)
         mock_converted.is_file.return_value = True
-        mock_converted.suffix = ".webp"
+        mock_converted.suffix = ".jpg"
         mock_convert.return_value = mock_converted
 
         mock_fm.get_cache_file_path.return_value = mock_cache_path
-        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc.webp"
+        mock_fm.get_cache_url.return_value = "http://img.example.com/feed/abc.jpg"
 
         feed_dir = MagicMock(spec=Path)
         feed_dir.name = "feed"
@@ -256,9 +224,9 @@ class TestDownloadImageHTTP(unittest.TestCase):
         mock_cache_path = MagicMock(spec=Path)
         mock_cache_path.is_file.return_value = False
         mock_cache_path.stat.return_value = MagicMock(st_size=0)
-        mock_webp_miss = MagicMock(spec=Path)
-        mock_webp_miss.is_file.return_value = False
-        mock_cache_path.with_suffix.return_value = mock_webp_miss
+        mock_cache_miss = MagicMock(spec=Path)
+        mock_cache_miss.is_file.return_value = False
+        mock_cache_path.with_suffix.return_value = mock_cache_miss
 
         mock_fm.get_cache_file_path.return_value = mock_cache_path
 
@@ -312,267 +280,76 @@ class TestOptimizeForWebtoon(unittest.TestCase):
         self.assertEqual(result, transposed_img)
 
 
-class TestConvertImageFormatSVG(unittest.TestCase):
+class TestConvertImageFormatToJpeg(unittest.TestCase):
+    """모든 입력 포맷을 지정 품질의 JPEG(.jpg)로 저장하고 원본 캐시는 지운다."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.raw = Path(self._tmp.name) / "abc123"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _assert_jpeg(self, result: Optional[Path], size: tuple[int, int]) -> None:
+        self.assertEqual(result, self.raw.with_suffix(".jpg"))
+        assert result is not None
+        with Image.open(result) as img:
+            self.assertEqual(img.format, "JPEG")
+            self.assertEqual(img.size, size)
+        self.assertFalse(self.raw.exists())
+
+    def test_formats_convert_to_jpeg(self) -> None:
+        for fmt, mode in (("PNG", "RGBA"), ("WEBP", "RGB"), ("GIF", "P"), ("JPEG", "RGB")):
+            with self.subTest(fmt=fmt):
+                Image.new(mode, (40, 60)).save(self.raw, fmt)
+                self._assert_jpeg(ImageDownloader.convert_image_format(self.raw), (40, 60))
+                self.raw.with_suffix(".jpg").unlink()
+
+    def test_default_quality_is_80(self) -> None:
+        Image.new("RGB", (40, 60), "red").save(self.raw, "PNG")
+        with patch.object(Image.Image, "save", autospec=True) as mock_save:
+            ImageDownloader.convert_image_format(self.raw)
+        self.assertEqual(mock_save.call_args.args[2], "JPEG")
+        self.assertEqual(mock_save.call_args.kwargs["quality"], 80)
+
+    def test_wide_image_is_resized(self) -> None:
+        Image.new("RGB", (2000, 100), "red").save(self.raw, "JPEG")
+        self._assert_jpeg(ImageDownloader.convert_image_format(self.raw), (1600, 80))
+
+    def test_same_path_jpg_is_overwritten(self) -> None:
+        self.raw = self.raw.with_suffix(".jpg")
+        Image.new("RGB", (2000, 100), "red").save(self.raw, "JPEG")
+        result = ImageDownloader.convert_image_format(self.raw)
+        self.assertEqual(result, self.raw)
+        with Image.open(self.raw) as img:
+            self.assertEqual(img.size, (1600, 80))
+
     @patch("utils.image_downloader.resvg_py")
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_svg_converts_to_webp(self, mock_optimize: MagicMock, mock_resvg: MagicMock) -> None:
-        cache_path = MagicMock(spec=Path)
-        svg_header = b"<svg xmlns='http://www.w3.org/2000/svg'></svg>"
+    def test_svg_converts_to_jpeg(self, mock_resvg: MagicMock) -> None:
+        self.raw.write_text("<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>")
+        buf = BytesIO()
+        Image.new("RGBA", (30, 20), "blue").save(buf, "PNG")
+        mock_resvg.svg_to_bytes.return_value = buf.getvalue()
+        self._assert_jpeg(ImageDownloader.convert_image_format(self.raw), (30, 20))
+        self.assertFalse(self.raw.with_suffix(".png").exists())
 
-        mock_file = MagicMock()
-        mock_file.read.return_value = svg_header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-
-        webp_path = MagicMock(spec=Path)
-        png_path = MagicMock(spec=Path)
-        cache_path.with_suffix.return_value = webp_path
-        webp_path.with_suffix.return_value = png_path
-        cache_path.read_text.return_value = "<svg></svg>"
-
-        mock_resvg.svg_to_bytes.return_value = b"fakepng"
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_optimize.return_value = mock_optimized
-        mock_rgb = MagicMock()
-        mock_optimized.convert.return_value = mock_rgb
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-
-            result = ImageDownloader.convert_image_format(cache_path, quality=80)
-
-        self.assertEqual(result, webp_path)
-        mock_resvg.svg_to_bytes.assert_called_once()
-        cache_path.unlink.assert_called_once_with(missing_ok=True)
-        png_path.unlink.assert_called_once_with(missing_ok=True)
-
-
-class TestConvertImageFormatHEIF(unittest.TestCase):
     @patch("utils.image_downloader.pyheif")
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_heif_converts_to_webp(self, mock_optimize: MagicMock, mock_pyheif: MagicMock) -> None:
-        cache_path = MagicMock(spec=Path)
-        # Header containing ftypheic
-        header = b"\x00\x00\x00\x1cftypheic" + b"\x00" * 1000
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
+    def test_heif_converts_to_jpeg(self, mock_pyheif: MagicMock) -> None:
+        self.raw.write_bytes(b"\x00\x00\x00\x18ftypheic" + b"\x00" * 100)
+        mock_pyheif.read.return_value = MagicMock(mode="RGB", size=(30, 20), data=b"\x00" * (30 * 20 * 3))
+        self._assert_jpeg(ImageDownloader.convert_image_format(self.raw), (30, 20))
 
-        webp_path = MagicMock(spec=Path)
-        cache_path.with_suffix.return_value = webp_path
+    def test_unidentified_image_returns_none(self) -> None:
+        self.raw.write_bytes(b"not an image")
+        self.assertIsNone(ImageDownloader.convert_image_format(self.raw))
 
-        heif_file = MagicMock()
-        heif_file.mode = "RGB"
-        heif_file.size = (1000, 1500)
-        heif_file.data = b"pixeldata"
-        mock_pyheif.read.return_value = heif_file
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_rgb = MagicMock()
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        with patch("utils.image_downloader.Image.frombytes", return_value=mock_img):
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        self.assertEqual(result, webp_path)
-        mock_rgb.save.assert_called_once_with(webp_path, "WEBP", quality=75)
+    def test_save_failure_returns_none_and_keeps_original(self) -> None:
+        Image.new("RGB", (40, 60), "red").save(self.raw, "PNG")
+        with patch.object(Image.Image, "save", side_effect=OSError("disk full")):
+            self.assertIsNone(ImageDownloader.convert_image_format(self.raw))
+        self.assertTrue(self.raw.exists())
 
 
-class TestConvertImageFormatWEBP(unittest.TestCase):
-    def _make_cache_path_with_header(self, header: bytes) -> MagicMock:
-        cache_path = MagicMock(spec=Path)
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-        return cache_path
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_webp_no_resize_same_suffix(self, mock_optimize: MagicMock) -> None:
-        cache_path = self._make_cache_path_with_header(b"RIFF\x00\x00\x00\x00WEBP")
-        cache_path.suffix = ".webp"
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "WEBP"
-        mock_img.size = (800, 1200)
-        mock_optimize.return_value = mock_img  # same size = no resize
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        self.assertEqual(result, cache_path)
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_webp_no_resize_different_suffix_rename(self, mock_optimize: MagicMock) -> None:
-        cache_path = self._make_cache_path_with_header(b"RIFF\x00\x00\x00\x00WEBP")
-        cache_path.suffix = ".jpg"
-
-        target_path = MagicMock(spec=Path)
-        target_path.exists.return_value = False
-        cache_path.with_suffix.return_value = target_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "WEBP"
-        mock_img.size = (800, 1200)
-        mock_optimize.return_value = mock_img  # same size
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        cache_path.rename.assert_called_once_with(target_path)
-        self.assertEqual(result, target_path)
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_webp_resize_needed(self, mock_optimize: MagicMock) -> None:
-        cache_path = self._make_cache_path_with_header(b"RIFF\x00\x00\x00\x00WEBP")
-        cache_path.suffix = ".webp"
-
-        target_path = MagicMock(spec=Path)
-        cache_path.with_suffix.return_value = target_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "WEBP"
-        mock_img.size = (3200, 4800)
-
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_optimized.size = (1600, 2400)  # different size = resized
-        mock_rgb = MagicMock()
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        mock_rgb.save.assert_called_once_with(target_path, "WEBP", quality=75)
-        self.assertEqual(result, target_path)
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_webp_oserror_in_save(self, mock_optimize: MagicMock) -> None:
-        cache_path = self._make_cache_path_with_header(b"RIFF\x00\x00\x00\x00WEBP")
-        cache_path.suffix = ".webp"
-
-        target_path = MagicMock(spec=Path)
-        cache_path.with_suffix.return_value = target_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "WEBP"
-        mock_img.size = (3200, 4800)
-
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_optimized.size = (1600, 2400)
-        mock_rgb = MagicMock()
-        mock_rgb.save.side_effect = OSError("disk full")
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        self.assertIsNone(result)
-
-
-class TestConvertImageFormatNonWEBP(unittest.TestCase):
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_non_webp_converts_to_webp(self, mock_optimize: MagicMock) -> None:
-        cache_path = MagicMock(spec=Path)
-        cache_path.suffix = ".jpg"
-        # JPEG header
-        header = b"\xff\xd8\xff\xe0" + b"\x00" * 1020
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-
-        webp_path = MagicMock(spec=Path)
-        cache_path.with_suffix.return_value = webp_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "JPEG"
-        mock_img.size = (800, 1200)
-
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_rgb = MagicMock()
-        mock_optimized.size = (800, 1200)
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=80)
-
-        mock_rgb.save.assert_called_once_with(webp_path, "WEBP", quality=80)
-        self.assertEqual(result, webp_path)
-
-    def test_unidentified_image_error(self) -> None:
-        cache_path = MagicMock(spec=Path)
-        # Not SVG, not HEIF
-        header = b"garbage data" + b"\x00" * 1012
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.side_effect = UnidentifiedImageError("bad image")
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        self.assertIsNone(result)
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_non_webp_oserror_in_save(self, mock_optimize: MagicMock) -> None:
-        cache_path = MagicMock(spec=Path)
-        cache_path.suffix = ".png"
-        header = b"\x89PNG\r\n\x1a\n" + b"\x00" * 1016
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-
-        webp_path = MagicMock(spec=Path)
-        cache_path.with_suffix.return_value = webp_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "PNG"
-
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_rgb = MagicMock()
-        mock_optimized.size = (800, 1200)
-        mock_rgb.save.side_effect = IOError("write failed")
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        self.assertIsNone(result)
-
-
-# ────────────────────────────────────────────────────────
-# From test_final_gaps.py: image_downloader 추가 테스트
-# ────────────────────────────────────────────────────────
 class TestImageDownloaderBase64Fails(unittest.TestCase):
     """Line 54: base64 data URI conversion returns None."""
 
@@ -617,25 +394,6 @@ class TestImageDownloaderNonHttpUrl(unittest.TestCase):
         self.assertIsNone(result_url)
 
 
-class TestImageDownloaderWebpFallbackSave(unittest.TestCase):
-    """Lines 134-136: WEBP with target_path already exists - fallback to save."""
-
-    def test_webp_target_exists_fallback(self):
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cache_file = Path(tmpdir) / "test.jpg"
-            target_file = Path(tmpdir) / "test.webp"
-
-            img = Image.new("RGB", (10, 10), "red")
-            img.save(cache_file, "WEBP")
-            target_file.write_bytes(b"existing")
-
-            result = ImageDownloader.convert_image_format(cache_file, quality=75)
-            self.assertIsNotNone(result)
-            self.assertEqual(result.suffix, ".webp")
-
-
 # ────────────────────────────────────────────────────────
 # Branch coverage improvements
 # ────────────────────────────────────────────────────────
@@ -653,9 +411,9 @@ class TestHTTPConvertFailFallthrough(unittest.TestCase):
         mock_cache_path = MagicMock(spec=Path)
         mock_cache_path.is_file.return_value = False
         mock_cache_path.stat.return_value = MagicMock(st_size=0)
-        mock_webp_miss = MagicMock(spec=Path)
-        mock_webp_miss.is_file.return_value = False
-        mock_cache_path.with_suffix.return_value = mock_webp_miss
+        mock_cache_miss = MagicMock(spec=Path)
+        mock_cache_miss.is_file.return_value = False
+        mock_cache_path.with_suffix.return_value = mock_cache_miss
         mock_fm.get_cache_file_path.return_value = mock_cache_path
 
         mock_convert.return_value = None  # conversion fails
@@ -684,166 +442,8 @@ class TestExifTransposeReturnsNone(unittest.TestCase):
         img.resize.assert_not_called()
 
 
-class TestConvertImageFormatSVGDataUri(unittest.TestCase):
-    """Branch 80->85 via SVG: tests SVG content detection and resvg conversion."""
-
-    @patch("utils.image_downloader.resvg_py")
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_svg_cleanup_intermediate_png(self, mock_optimize: MagicMock, mock_resvg: MagicMock) -> None:
-        """Branch 140->142: Verify PNG intermediate file is cleaned up during SVG conversion."""
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cache_file = Path(tmpdir) / "test.svg"
-            cache_file.write_text("<svg xmlns='http://www.w3.org/2000/svg'><rect/></svg>")
-
-            # Create a small valid PNG for resvg output
-            img = Image.new("RGB", (10, 10), "blue")
-            import io
-
-            buf = io.BytesIO()
-            img.save(buf, "PNG")
-            mock_resvg.svg_to_bytes.return_value = buf.getvalue()
-
-            mock_optimized = MagicMock(spec=Image.Image)
-            mock_rgb = MagicMock()
-            mock_optimized.convert.return_value = mock_rgb
-            mock_optimize.return_value = mock_optimized
-
-            result = ImageDownloader.convert_image_format(cache_file, quality=75)
-
-            self.assertIsNotNone(result)
-            self.assertEqual(result.suffix, ".webp")
-            # Original SVG file should be removed
-            self.assertFalse(cache_file.exists())
-            # Intermediate PNG should be removed
-            self.assertFalse(Path(tmpdir, "test.png").exists())
-
-
-class TestWebpNoResizeSamePath(unittest.TestCase):
-    """Branch 135->137: WebP target exists, cache_file_path == target_path (suffix already .webp)."""
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_webp_no_resize_diff_suffix_target_exists(self, mock_optimize: MagicMock) -> None:
-        """When target_path already exists and suffix differs, fallback save with cache==target skip unlink."""
-        cache_path = MagicMock(spec=Path)
-        cache_path.suffix = ".jpg"
-
-        target_path = MagicMock(spec=Path)
-        target_path.exists.return_value = True
-        cache_path.with_suffix.return_value = target_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "WEBP"
-        mock_img.size = (800, 1200)
-
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_optimized.size = (800, 1200)  # same size = no resize
-        mock_rgb = MagicMock()
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        # Header is not SVG, not HEIF
-        header = b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 1012
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-
-        # Make cache_path == target_path for the `if` check
-        cache_path.__eq__ = lambda self, other: other is target_path
-        cache_path.__ne__ = lambda self, other: other is not target_path
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        # Should fallback to save since target exists, then skip unlink since paths are equal
-        mock_rgb.save.assert_called_once_with(target_path, "WEBP", quality=75)
-        cache_path.unlink.assert_not_called()
-        self.assertEqual(result, target_path)
-
-
-class TestWebpResizeSamePath(unittest.TestCase):
-    """Branch 140->142: WebP resize needed but cache_file_path == target_path."""
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_webp_resize_same_path(self, mock_optimize: MagicMock) -> None:
-        cache_path = MagicMock(spec=Path)
-        cache_path.suffix = ".webp"
-
-        target_path = cache_path  # same object
-        cache_path.with_suffix.return_value = target_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "WEBP"
-        mock_img.size = (3200, 4800)
-
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_optimized.size = (1600, 2400)
-        mock_rgb = MagicMock()
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        header = b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 1012
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        mock_rgb.save.assert_called_once_with(target_path, "WEBP", quality=75)
-        cache_path.unlink.assert_not_called()
-        self.assertEqual(result, target_path)
-
-
-class TestNonWebpSamePath(unittest.TestCase):
-    """Branch 152->154: Non-WEBP conversion where cache_file_path == new_cache_file_path."""
-
-    @patch("utils.image_downloader.ImageDownloader.optimize_for_webtoon")
-    def test_non_webp_same_path_skip_unlink(self, mock_optimize: MagicMock) -> None:
-        cache_path = MagicMock(spec=Path)
-        cache_path.suffix = ".webp"  # suffix is already .webp but format is not WEBP
-
-        # with_suffix(".webp") returns itself
-        cache_path.with_suffix.return_value = cache_path
-
-        mock_img = MagicMock(spec=Image.Image)
-        mock_img.format = "PNG"  # Non-WEBP format
-        mock_img.size = (800, 1200)
-
-        mock_optimized = MagicMock(spec=Image.Image)
-        mock_rgb = MagicMock()
-        mock_optimized.size = (800, 1200)
-        mock_optimized.convert.return_value = mock_rgb
-        mock_optimize.return_value = mock_optimized
-
-        header = b"\x89PNG\r\n\x1a\n" + b"\x00" * 1016
-        mock_file = MagicMock()
-        mock_file.read.return_value = header
-        mock_file.__enter__ = MagicMock(return_value=mock_file)
-        mock_file.__exit__ = MagicMock(return_value=False)
-        cache_path.open.return_value = mock_file
-
-        with patch("utils.image_downloader.Image.open") as mock_open_img:
-            mock_open_img.return_value.__enter__ = MagicMock(return_value=mock_img)
-            mock_open_img.return_value.__exit__ = MagicMock(return_value=False)
-            result = ImageDownloader.convert_image_format(cache_path, quality=80)
-
-        mock_rgb.save.assert_called_once_with(cache_path, "WEBP", quality=80)
-        cache_path.unlink.assert_not_called()
-        self.assertEqual(result, cache_path)
-
-
 class TestConvertImageFormatOversized(unittest.TestCase):
-    """WebP 차원 상한(16383px)을 넘는 이미지는 원본 포맷을 유지한다."""
+    """JPEG 차원 상한(65500px)을 넘는 이미지는 PNG로 남긴다."""
 
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -852,32 +452,19 @@ class TestConvertImageFormatOversized(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
 
-    def _make_extensionless(self, size: tuple[int, int], fmt: str) -> Path:
-        path = self.dir_path / "abc1234"
-        Image.new("RGB", size, color="white").save(path, fmt)
-        return path
+    def test_tall_image_is_saved_as_png(self) -> None:
+        cache_path = self.dir_path / "abc1234"
+        Image.new("RGB", (100, 600), color="white").save(cache_path, "JPEG")
 
-    def test_tall_jpeg_is_kept_as_jpg(self) -> None:
-        cache_path = self._make_extensionless((550, 20000), "JPEG")
-        original_bytes = cache_path.read_bytes()
-
-        result = ImageDownloader.convert_image_format(cache_path, quality=75)
-
-        self.assertEqual(result, cache_path.with_suffix(".jpg"))
-        assert result is not None
-        self.assertEqual(result.read_bytes(), original_bytes)
-        self.assertFalse(cache_path.exists())
-
-    def test_tall_png_is_kept_as_png(self) -> None:
-        cache_path = self._make_extensionless((100, 17000), "PNG")
-
-        result = ImageDownloader.convert_image_format(cache_path, quality=75)
+        with patch.object(ImageDownloader, "JPEG_SIZE_LIMIT", 500):
+            result = ImageDownloader.convert_image_format(cache_path)
 
         self.assertEqual(result, cache_path.with_suffix(".png"))
         assert result is not None
         with Image.open(result) as img:
             self.assertEqual(img.format, "PNG")
-            self.assertEqual(img.size, (100, 17000))
+            self.assertEqual(img.size, (100, 600))
+        self.assertFalse(cache_path.exists())
 
     @patch("utils.image_downloader.Env")
     def test_jpg_cache_hit_skips_download(self, mock_env: MagicMock) -> None:
@@ -893,6 +480,7 @@ class TestConvertImageFormatOversized(unittest.TestCase):
         assert url is not None
         self.assertTrue(url.endswith(".jpg"))
         crawler.run.assert_not_called()
+
 
 
 # --- Merged from test_image_optimization.py ---
@@ -951,59 +539,6 @@ def test_image_optimization():
         original_path.parent.rmdir()
 
 
-class TestKeepOversizedImage(unittest.TestCase):
-    """WebP 상한(16383px)을 넘는 이미지는 WebP 대신 원본 계열 포맷(.jpg/.png)으로 남긴다."""
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.feed_dir = Path(self._tmp.name)
-
-    def tearDown(self) -> None:
-        self._tmp.cleanup()
-
-    def test_resized_jpeg_is_reencoded_as_jpeg(self) -> None:
-        # 너비 제한(1600px)으로 리사이즈된 JPEG는 .jpg로 다시 저장하고 확장자 없는 원본은 지운다
-        raw = self.feed_dir / "abc123"
-        Image.new("RGB", (2000, 100), "red").save(raw, "JPEG")
-
-        with patch.object(ImageDownloader, "WEBP_SIZE_LIMIT", 1500):
-            result = ImageDownloader.convert_image_format(raw, quality=80)
-
-        assert result is not None
-        self.assertEqual(result, self.feed_dir / "abc123.jpg")
-        self.assertFalse(raw.exists())
-        self.assertFalse((self.feed_dir / "abc123.webp").exists())
-        with Image.open(result) as img:
-            self.assertEqual(img.format, "JPEG")
-            self.assertEqual(img.size, (1600, 80))
-
-    def test_non_jpeg_png_format_is_saved_as_png(self) -> None:
-        # GIF처럼 JPEG/PNG가 아닌 원본은 크기가 같아도 그대로 쓰지 않고 PNG로 저장한다
-        raw = self.feed_dir / "abc123"
-        Image.new("P", (40, 60)).save(raw, "GIF")
-
-        with patch.object(ImageDownloader, "WEBP_SIZE_LIMIT", 50):
-            result = ImageDownloader.convert_image_format(raw)
-
-        assert result is not None
-        self.assertEqual(result, self.feed_dir / "abc123.png")
-        self.assertFalse(raw.exists())
-        with Image.open(result) as img:
-            self.assertEqual(img.format, "PNG")
-            self.assertEqual(img.size, (40, 60))
-
-    def test_save_failure_returns_none_and_keeps_original(self) -> None:
-        raw = self.feed_dir / "abc123"
-        Image.new("RGB", (2000, 100), "red").save(raw, "JPEG")
-
-        with Image.open(raw) as img, patch.object(Image.Image, "save", side_effect=OSError("disk full")):
-            optimized = img.resize((1600, 80))
-            result = ImageDownloader._keep_oversized_image(raw, img, optimized, quality=75)
-
-        self.assertIsNone(result)
-        self.assertTrue(raw.exists())
-
-
 class TestDownloadImageCorruptExtensionlessCache(unittest.TestCase):
     """확장자 없는 캐시가 손상돼 변환에 실패하면 다시 내려받아 복구한다."""
 
@@ -1030,9 +565,9 @@ class TestDownloadImageCorruptExtensionlessCache(unittest.TestCase):
 
             crawler.run.assert_called_once()
             assert path is not None
-            self.assertEqual(path, feed_dir / "abc123.webp")
+            self.assertEqual(path, feed_dir / "abc123.jpg")
             self.assertTrue(path.is_file())
-            self.assertEqual(url, "http://img.example.com/feed/abc123.webp")
+            self.assertEqual(url, "http://img.example.com/feed/abc123.jpg")
 
 
 def _write_truncated_jpeg(path: Path) -> None:
@@ -1053,7 +588,7 @@ class TestConvertImageFormatTruncated(unittest.TestCase):
 
             self.assertIsNone(result)
             self.assertFalse(raw.exists())
-            self.assertFalse(raw.with_suffix(".webp").exists())
+            self.assertFalse(raw.with_suffix(".jpg").exists())
 
     @patch("utils.image_downloader.FileManager")
     @patch("utils.image_downloader.Env")
