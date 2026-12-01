@@ -9,6 +9,7 @@ import logging.config
 from pprint import pprint
 from typing import Any
 from pathlib import Path
+from urllib.parse import urlsplit
 from bin.feed_maker_util import Process, Config, NotFoundConfigFileError, InvalidConfigFileError, NotFoundConfigItemError
 
 
@@ -17,8 +18,7 @@ LOGGER = logging.getLogger()
 
 # Constants
 SITE_CONFIG_FILE = "site_config.json"
-URL_PATTERN = r"(?P<pre>https?://[\w\.\-]+\D)(?P<variant_postfix>\d+)(?P<post>[^/]*)"
-LIST_URL_PATTERN = r"(?P<pre>https?://[\w\.\-]+\D)(?P<variant_postfix>\d+)(?P<post>[\./].*)"
+URL_PATTERN = r"^(?P<pre>https?://[\w.\-]*?)(?P<variant_postfix>\d+)(?P<post>[^\d/:?#]*(?::\d+)?)(?=[/?#]|$)"
 
 
 def print_usage() -> None:
@@ -53,14 +53,18 @@ def validate_site_config(site_config: dict[str, Any]) -> tuple[str, str]:
 
 def update_url_pattern(url: str, new_number: int) -> str:
     """Update URL pattern with new number."""
-    return re.sub(URL_PATTERN, r"\g<pre>" + str(new_number) + r"\g<post>", url)
+
+    def replace(match: re.Match[str]) -> str:
+        old_number = match.group("variant_postfix")
+        number = str(new_number).zfill(len(old_number)) if old_number.startswith("0") else str(new_number)
+        return match.group("pre") + number + match.group("post")
+
+    return re.sub(URL_PATTERN, replace, url)
 
 
 def update_list_url_pattern(list_url: str, new_number: int) -> str:
     """Update list URL pattern with new number."""
-    if m := re.search(LIST_URL_PATTERN, list_url):
-        return m.group("pre") + str(new_number) + m.group("post")
-    return list_url
+    return update_url_pattern(list_url, new_number)
 
 
 def save_site_config(site_config: dict[str, Any], site_config_path: Path, test_run: bool) -> None:
@@ -93,6 +97,10 @@ def update_feed_config(conf_file_path: Path, new_number: int, test_run: bool) ->
 
     with conf_file_path.open("r", encoding="utf-8") as infile:
         data = json.load(infile)
+        configuration = data.get("configuration", {})
+        rss = configuration.get("rss", {})
+        list_urls = configuration.get("collection", {}).get("list_url_list", [])
+        origin = rss.get("url_prefix_for_guid") or (list_urls[0] if list_urls else "")
 
         if "configuration" in data and "collection" in data["configuration"] and "list_url_list" in data["configuration"]["collection"]:
             new_list_url_list: list[str] = []
@@ -100,6 +108,16 @@ def update_feed_config(conf_file_path: Path, new_number: int, test_run: bool) ->
                 new_list_url = update_list_url_pattern(list_url, new_number)
                 new_list_url_list.append(new_list_url)
             data["configuration"]["collection"]["list_url_list"] = new_list_url_list
+
+        # 원래 호스트와 새 호스트만 바꾼다. 이미지 CDN과 공개 RSS 주소는 보존한다.
+        source_hosts = {urlsplit(origin).hostname, urlsplit(update_url_pattern(origin, new_number)).hostname}
+        for section in (configuration.get("collection", {}), configuration.get("extraction", {}), rss):
+            for key in ("referer", "url_prefix_for_guid"):
+                if isinstance(section.get(key), str) and urlsplit(section[key]).hostname in source_hosts:
+                    section[key] = update_url_pattern(section[key], new_number)
+            for key, value in section.get("headers", {}).items():
+                if isinstance(value, str) and urlsplit(value).hostname in source_hosts:
+                    section["headers"][key] = update_url_pattern(value, new_number)
 
     if test_run:
         pprint(data)

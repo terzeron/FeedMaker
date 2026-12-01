@@ -961,7 +961,7 @@ class TestToonkorSite(SiteTestBase):
         site = ToonkorSite("toonkor")
         self.assertEqual(site.extraction_attrs, {"class": "section-item-title"})
         site.set_url_postfix_with_keyword("kw")
-        self.assertIn("/bbs/search_webtoon.php?stx=", site.url_postfix)
+        self.assertIn("/bbs/search.php?sfl=wr_subject%7C%7Cwr_content&stx=", site.url_postfix)
 
 
 class TestEleventoonSite(SiteTestBase):
