@@ -100,7 +100,8 @@ def update_feed_config(conf_file_path: Path, new_number: int, test_run: bool) ->
         configuration = data.get("configuration", {})
         rss = configuration.get("rss", {})
         list_urls = configuration.get("collection", {}).get("list_url_list", [])
-        origin = rss.get("url_prefix_for_guid") or (list_urls[0] if list_urls else "")
+        # url_prefix_for_guid는 갱신하지 않아 옛 도메인에 머문다. 현재 호스트는 list_url_list로 판별한다.
+        origin = list_urls[0] if list_urls else rss.get("url_prefix_for_guid", "")
 
         if "configuration" in data and "collection" in data["configuration"] and "list_url_list" in data["configuration"]["collection"]:
             new_list_url_list: list[str] = []
@@ -110,9 +111,10 @@ def update_feed_config(conf_file_path: Path, new_number: int, test_run: bool) ->
             data["configuration"]["collection"]["list_url_list"] = new_list_url_list
 
         # 원래 호스트와 새 호스트만 바꾼다. 이미지 CDN과 공개 RSS 주소는 보존한다.
+        # rss.url_prefix_for_guid는 GUID 생성 기준이라 바꾸지 않는다. 바꾸면 기존 항목이 모두 새 글로 보인다.
         source_hosts = {urlsplit(origin).hostname, urlsplit(update_url_pattern(origin, new_number)).hostname}
         for section in (configuration.get("collection", {}), configuration.get("extraction", {}), rss):
-            for key in ("referer", "url_prefix_for_guid"):
+            for key in ("referer",):
                 if isinstance(section.get(key), str) and urlsplit(section[key]).hostname in source_hosts:
                     section[key] = update_url_pattern(section[key], new_number)
             for key, value in section.get("headers", {}).items():

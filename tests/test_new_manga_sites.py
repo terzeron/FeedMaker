@@ -77,14 +77,25 @@ def test_numbered_subdomain_is_detected_and_padding_is_kept():
     assert update_url_pattern("https://012.toonkor.net/작품", 13) == "https://013.toonkor.net/작품"
 
 
-def test_update_feed_also_updates_extraction_referer_and_rss_origin(tmp_path):
+def test_update_feed_updates_extraction_referer_and_keeps_guid_prefix(tmp_path):
     path = tmp_path / "conf.json"
     path.write_text(json.dumps({"configuration": {"collection": {"list_url_list": ["https://namee136.asia/list.php?i=13942"]}, "extraction": {"headers": {"Referer": "https://namee136.asia/"}}, "rss": {"url_prefix_for_guid": "https://namee136.asia", "link": "https://terzeron.com/namee_13942.xml"}}}))
     update_feed_config(path, 137, False)
     config = json.loads(path.read_text())["configuration"]
     assert config["extraction"]["headers"]["Referer"] == "https://namee137.asia/"
-    assert config["rss"]["url_prefix_for_guid"] == "https://namee137.asia"
+    # GUID는 url_prefix_for_guid로 만든다. 도메인이 바뀌어도 GUID가 유지되어야 한다.
+    assert config["rss"]["url_prefix_for_guid"] == "https://namee136.asia"
     assert config["rss"]["link"] == "https://terzeron.com/namee_13942.xml"
+
+
+def test_update_feed_detects_origin_from_list_url_after_guid_prefix_is_stale(tmp_path):
+    path = tmp_path / "conf.json"
+    path.write_text(json.dumps({"configuration": {"collection": {"list_url_list": ["https://namee137.asia/list.php?i=13942"]}, "extraction": {"headers": {"Referer": "https://namee137.asia/"}}, "rss": {"url_prefix_for_guid": "https://namee136.asia"}}}))
+    update_feed_config(path, 138, False)
+    config = json.loads(path.read_text())["configuration"]
+    assert config["collection"]["list_url_list"] == ["https://namee138.asia/list.php?i=13942"]
+    assert config["extraction"]["headers"]["Referer"] == "https://namee138.asia/"
+    assert config["rss"]["url_prefix_for_guid"] == "https://namee136.asia"
 
 
 def test_toonkor_search_uses_current_form_action(site_dir):
