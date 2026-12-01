@@ -9,7 +9,7 @@ from threading import Thread
 import logging.config
 from typing import Any
 from pathlib import Path
-from urllib.parse import urlparse, quote
+from urllib.parse import urlparse, quote, urljoin
 
 from bs4 import BeautifulSoup, Comment
 from bin.crawler import Crawler, Method
@@ -69,6 +69,8 @@ class Site:
             self.render_js = config.get("render_js", False)
             self.num_retries = config.get("num_retries", 1)
             self.headers = {"Referer": config.get("referer", "")}
+            self.headers.update(config.get("headers", {}))
+            self.crawler_options = {key: config[key] for key in ("timeout", "browser_fallback") if key in config}
 
     def set_url_prefix(self, url_prefix: str) -> None:
         LOGGER.debug(f"# set_url_prefix(url_prefix={url_prefix})")
@@ -96,7 +98,8 @@ class Site:
         if self.site_name:
             work_dir_path = self.get_work_dir()
             site_dir_path = work_dir_path / self.site_name
-            crawler: Crawler = Crawler(dir_path=site_dir_path, render_js=self.render_js, method=self.method, headers=self.headers, encoding=self.encoding, timeout=240, num_retries=self.num_retries)
+            crawler_options = {"timeout": 240, **self.crawler_options}
+            crawler: Crawler = Crawler(dir_path=site_dir_path, render_js=self.render_js, method=self.method, headers=self.headers, encoding=self.encoding, num_retries=self.num_retries, **crawler_options)
             if not url:
                 url = self.get_base_url() + self.url_postfix
                 LOGGER.debug(f"url={url}")
@@ -411,7 +414,89 @@ class ToonkorSite(Site):
 
     def set_url_postfix_with_keyword(self, keyword: str) -> None:
         encoded_keyword = quote(keyword)
-        self.url_postfix = "/bbs/search_webtoon.php?stx=" + encoded_keyword
+        self.url_postfix = "/bbs/search.php?sfl=wr_subject%7C%7Cwr_content&stx=" + encoded_keyword
+
+
+def _search_links(base_url: str, links: list[tuple[str, str]]) -> str:
+    return "".join(f'<div><a href="{escape_html(urljoin(base_url + "/", path), quote=True)}">{escape_html(title)}</a></div>' for path, title in links)
+
+
+class MarumaruSite(Site):
+    def __init__(self, site_name: str) -> None:
+        super().__init__(site_name)
+        self.extraction_attrs = {"bypass": "true"}
+        self.headers.update({"Accept": "application/json", "X-Site": "marumaru"})
+
+    def set_url_postfix_with_keyword(self, keyword: str) -> None:
+        self.url_postfix = "/api/search?q=" + quote(keyword) + "&page=0&sort=LATEST"
+
+    def preprocess_search_result(self, search_result: str) -> str:
+        pre = BeautifulSoup(search_result, "html.parser").find("pre")
+        data = json.loads(pre.get_text() if pre else search_result)
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise SearchFetchError("unexpected marumaru search response")
+        links = [(f"/{item['mediaType'].lower()}/{item.get('slug') or item['id']}", item["title"]) for item in data["items"] if item.get("mediaType") in ("WEBTOON", "MANHWA", "NOVEL")]
+        return _search_links(self.get_base_url(), links)
+
+
+class ComicttSite(Site):
+    def __init__(self, site_name: str) -> None:
+        super().__init__(site_name)
+        self.extraction_attrs = {"bypass": "true"}
+
+    def set_url_postfix_with_keyword(self, keyword: str) -> None:
+        self.url_postfix = "/search.php?keyword=" + quote(keyword)
+
+    def preprocess_search_result(self, search_result: str) -> str:
+        soup = BeautifulSoup(search_result, "html.parser")
+        links = []
+        for card in soup.select(".manga-card[onclick]"):
+            match = re.search(r"['\"](/mview1\.php\?id=\d+)['\"]", str(card["onclick"]))
+            title = card.select_one(".manga-title")
+            if match and title:
+                for badge in title.select("span"):
+                    badge.decompose()
+                links.append((match.group(1), title.get_text(" ", strip=True)))
+        return _search_links(self.get_base_url(), links)
+
+
+class NameeSite(Site):
+    def __init__(self, site_name: str) -> None:
+        super().__init__(site_name)
+        self.extraction_attrs = {"bypass": "true"}
+
+    def set_url_postfix_with_keyword(self, keyword: str) -> None:
+        self.url_postfix = "/?search=" + quote(keyword)
+
+    def preprocess_search_result(self, search_result: str) -> str:
+        soup = BeautifulSoup(search_result, "html.parser")
+        links = []
+        for card in soup.select(".list_item[data-href]"):
+            path = str(card["data-href"])
+            title = card.select_one(".item_title")
+            if title and re.fullmatch(r"\./list\.php\?i=\d+", path):
+                links.append((path, title.get_text(" ", strip=True)))
+        return _search_links(self.get_base_url(), links)
+
+
+class YatoonSite(Site):
+    def __init__(self, site_name: str) -> None:
+        super().__init__(site_name)
+        self.extraction_attrs = {"bypass": "true"}
+        self.headers["X-Requested-With"] = "XMLHttpRequest"
+
+    def set_url_postfix_with_keyword(self, keyword: str) -> None:
+        self.url_postfix = "/ajax/webtoon-list.php?keyword=" + quote(keyword) + "&sort=latest"
+
+    def preprocess_search_result(self, search_result: str) -> str:
+        soup = BeautifulSoup(search_result, "html.parser")
+        links = []
+        for card in soup.select(".webtoon-card [data-webtoon-id]"):
+            work_id = str(card["data-webtoon-id"])
+            title = card.select_one("h3")
+            if title and work_id.isdecimal():
+                links.append(("/?episode_list=" + work_id, title.get_text(" ", strip=True)))
+        return _search_links(self.get_base_url(), links)
 
 
 class EleventoonSite(Site):
@@ -571,6 +656,10 @@ class SearchManager:
         (FunbeSite, "funbe"),
         (JoatoonSite, "joatoon"),
         (ToonkorSite, "toonkor"),
+        (MarumaruSite, "marumaru"),
+        (ComicttSite, "comictt"),
+        (NameeSite, "namee"),
+        (YatoonSite, "yatoon"),
         (TorrentQqSite, "torrentqq"),
         (TorrentRjSite, "torrentrj"),
         (TorrentZotaSite, "torrentzota"),

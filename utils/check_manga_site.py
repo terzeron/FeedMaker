@@ -40,7 +40,17 @@ def clean_url(url: str, scheme: str = "https", path: str = "") -> str:
 
 def get_location_recursively(url: str, config: dict[str, Any]) -> tuple[str, str]:
     LOGGER.debug("# get_location_recursively(url=%s)", url)
-    crawler = Crawler(method=Method.GET, num_retries=config.get("num_retries", 1), render_js=config.get("render_js", False), encoding=config.get("encoding", "utf-8"), headers=config.get("headers", None), timeout=config.get("timeout", 60), simulate_scrolling=config.get("simulate_scrolling", False))
+    crawler = Crawler(
+        dir_path=Path.cwd(),
+        method=Method.GET,
+        num_retries=config.get("num_retries", 1),
+        render_js=config.get("render_js", False),
+        encoding=config.get("encoding", "utf-8"),
+        headers=config.get("headers", None),
+        timeout=config.get("timeout", 60),
+        simulate_scrolling=config.get("simulate_scrolling", False),
+        browser_fallback=config.get("browser_fallback"),
+    )
     try:
         response, error, response_headers = crawler.run(url, allow_redirects=False)
         if not response:
@@ -96,7 +106,7 @@ def get(url: str, config: dict[str, Any]) -> tuple[bool, str, str]:
         print("no keyword")
         return False, response, ""
 
-    if URL.get_url_domain(url) not in response:
+    if config.get("require_domain_in_response", True) and URL.get_url_domain(url) not in response:
         print(f"old url '{url}' not found")
         return False, response, new_url
 
@@ -145,7 +155,7 @@ def get_url_pattern(url: str) -> tuple[str, str, int, str, str]:
     num: int = 0
     domain_postfix: str = ""
     post: str = ""
-    m1 = re.search(r"(?P<pre>(https?:)?//[\w\.\-]+\D)(?P<num>\d+)(?P<domain_postfix>[^/]+)(?P<post>.*)", url)
+    m1 = re.search(r"(?P<pre>(?:https?:)?//[\w.\-]*?)(?P<num>\d+)(?P<domain_postfix>[^\d/:?#]*(?::\d+)?)(?P<post>[/?#].*|$)", url)
     if m1:
         pre = m1.group("pre")
         num = int(m1.group("num"))
