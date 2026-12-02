@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:22.23.4@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384 AS build
+FROM node:26.13.1@sha256:f8e5d4bb28fa55c74f1345166a082a10b7c68f22304350c1ce0d18358ae94996 AS build
 
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./
@@ -17,7 +17,7 @@ RUN GIT_COMMIT=$GIT_COMMIT npm run build
 # 8080(>=1024) 바인딩이므로 privileged port가 필요 없어 root 없이 동작한다.
 # nginx2root(CVE-2026-123007 외) 수정판 1.30.7이 nginx-unprivileged 이미지에 아직 없어
 # 공식 nginx 이미지를 쓰고, nginx-unprivileged와 같은 방식으로 비root 실행을 직접 설정한다.
-FROM nginx:1.30.7@sha256:8a7280c664b1a205092ffea6443299e6d307fe65b6f946b02028fa311c29fd01
+FROM nginx:1.31.0@sha256:800e7c98538c6bf725f5177e841aa720ae0ed1c378bbea368b6330bfe18a36b3
 
 # base OS 보안 패치 적용 (apt는 root 필요 → 작업 후 비root로 복귀)
 # readOnlyRootFilesystem 호환: user 지시어 제거, pid와 temp 경로를 /tmp(emptyDir)로 옮긴다.
