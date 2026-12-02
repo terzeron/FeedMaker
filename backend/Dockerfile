@@ -6,7 +6,7 @@
 
 # uv.lock 전체가 바뀌어도 같은 Camoufox 버전이면 다운로드 캐시를 재사용한다.
 # 별도 stage의 출력 파일 내용만 다음 stage의 캐시 키에 포함한다.
-FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9 AS camoufox-version
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS camoufox-version
 COPY uv.lock /tmp/uv.lock
 RUN python - <<'PY'
 import tomllib
@@ -19,7 +19,7 @@ PY
 
 # 앱 venv와 apt 주간 갱신에서 독립된 다운로드 전용 stage.
 # downloader의 Python 패키지는 최종 이미지에 복사하지 않는다.
-FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9 AS camoufox
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS camoufox
 COPY --from=ghcr.io/astral-sh/uv:0.11.18@sha256:78bc42400d77b0678ba95765305c826652ed5431f399257271dda681d0318f03 /uv /usr/local/bin/uv
 COPY --from=camoufox-version /camoufox-requirements.txt /camoufox-requirements.txt
 RUN --mount=type=cache,target=/tmp/uv-cache \
@@ -32,7 +32,7 @@ RUN HOME=/tmp XDG_CACHE_HOME=/opt python -m camoufox fetch
 # ---------------------------------------------------------------------------
 # Stage 1: builder — compiles the venv
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9 AS builder
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 # builder 단계는 최종 이미지에 남지 않는다. 날짜 키(APT_REFRESH)와 apt-get upgrade를 두면
 # 하루 첫 배포마다 이 레이어를 다시 만든다. base image 갱신 때만 다시 만든다.
@@ -57,7 +57,7 @@ RUN --mount=type=cache,target=/tmp/uv-cache \
 # Stage 2: runtime — no compilers. git IS required: FeedMakerManager uses GitPython
 # (Repo/index.commit) to version feed configs, so the git executable must be present.
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ARG APT_REFRESH=0
 # 패치 전 APT 캐시가 재사용되더라도 취약한 Chromium으로 빌드하지 않는다.
