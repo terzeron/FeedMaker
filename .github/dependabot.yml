@@ -27,8 +27,8 @@ updates:
     # npm은 공식 문서상 indirect 지원 목록에 없어 allow: all은 넣지 않는다.
     open-pull-requests-limit: 10
 
-  # Dockerfile은 base image를 digest로 고정하고 apt-get upgrade를 쓰지 않는다.
-  # 공식 이미지가 보안 패치로 다시 빌드되면 digest 갱신 PR로 받는다.
+  # Dockerfile은 base image를 digest로 고정한다. 공식 이미지가 다시 빌드되면 digest 갱신 PR로 받는다.
+  # base image 반영이 Debian security보다 늦을 수 있어 runtime stage의 apt-get upgrade는 유지한다.
   - package-ecosystem: "docker"
     directories:
       - "/backend"

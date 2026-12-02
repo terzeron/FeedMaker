@@ -34,13 +34,10 @@ RUN HOME=/tmp XDG_CACHE_HOME=/opt python -m camoufox fetch
 # ---------------------------------------------------------------------------
 FROM python:3.12-slim@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9 AS builder
 
-# apt 레이어의 캐시 키. build.sh가 날짜를 넘겨 하루 1회 재실행시킨다.
-# 이 값이 고정이면 아래 apt-get install이 캐시에서 재사용되어 chromium 등의 패치가 적용되지 않는다.
-ARG APT_REFRESH=0
-
+# builder 단계는 최종 이미지에 남지 않는다. 날짜 키(APT_REFRESH)와 apt-get upgrade를 두면
+# 하루 첫 배포마다 이 레이어를 다시 만든다. base image 갱신 때만 다시 만든다.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    : "apt refresh ${APT_REFRESH}" && \
     apt-get update && \
     apt-get install -y --no-install-recommends \
     libpoppler-dev libpoppler-cpp-dev libheif-dev libcairo2-dev \
@@ -84,6 +81,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     libatk1.0-0t64 libasound2t64 libdbus-1-3 \
     libx11-6 libx11-xcb1 libxcb1 libxcb-shm0 libxcomposite1 libxcursor1 \
     libxdamage1 libxext6 libxfixes3 libxi6 libxrandr2 libxrender1 && \
+    apt-get upgrade -y && \
     for package in chromium chromium-common chromium-driver; do \
         installed=$(dpkg-query -W -f='${Version}' "$package") && \
         dpkg --compare-versions "$installed" ge "$CHROMIUM_MIN_VERSION" || exit 1; \
