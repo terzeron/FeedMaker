@@ -26,3 +26,18 @@ updates:
     # uv와 같은 이유로 상한을 올린다 (2026-10~11 매주 정확히 5개).
     # npm은 공식 문서상 indirect 지원 목록에 없어 allow: all은 넣지 않는다.
     open-pull-requests-limit: 10
+
+  # Dockerfile은 base image를 digest로 고정하고 apt-get upgrade를 쓰지 않는다.
+  # 공식 이미지가 보안 패치로 다시 빌드되면 digest 갱신 PR로 받는다.
+  - package-ecosystem: "docker"
+    directories:
+      - "/backend"
+      - "/frontend"
+    schedule:
+      interval: "weekly"
+    target-branch: "develop"
+    rebase-strategy: "auto"
+    ignore:
+      # pyproject.toml이 Python 3.12 전용이다 (>=3.12,<3.13).
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
