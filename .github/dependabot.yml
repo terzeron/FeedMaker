@@ -16,6 +16,12 @@ updates:
     # 보안 경보가 떠야만 PR이 오므로, uv.lock의 전이 의존성도 버전 업데이트 대상에 넣는다.
     allow:
       - dependency-type: "all"
+    ignore:
+      # camoufox 0.5.9가 playwright<1.63을 요구한다. 1.63 이상으로 올리면 uv가
+      # camoufox를 0.4.11로 내려 운영 크롤링이 깨졌다 (#642, 2026-12-03).
+      # camoufox가 제약을 풀면 이 규칙을 지운다.
+      - dependency-name: "playwright"
+        versions: [">=1.63"]
 
   - package-ecosystem: "npm"
     directory: "/frontend"
