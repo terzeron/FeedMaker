@@ -819,27 +819,27 @@ wheels = [
 
 [[package]]
 name = "kiwipiepy"
-version = "0.24.1"
+version = "0.25.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "kiwipiepy-model" },
     { name = "numpy" },
     { name = "tqdm" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c1/9f/662623d6b43985bbd11c4a2e3977c1083f0a9a200e517780756a26346916/kiwipiepy-0.24.1.tar.gz", hash = "sha256:b5b14d3269419d3caaa60a0259991cb1f544b26a9bd2306c619fb0ea2acad7dc", size = 2568329, upload-time = "2026-10-20T16:08:58.506Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/52/fe/7e4296a69f649c037ffb8c12ccd647b099f75b0fa6d5804e209270fa88b7/kiwipiepy-0.25.1.tar.gz", hash = "sha256:d86609d4354737a9bb3c85222e2b5adb14f10d39366f12fd71b207d114fb069f", size = 2614917, upload-time = "2026-11-20T09:37:28.457Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/24/33/fb06c3011d27d91ca62bfcfa10d6023c53938cbd319cffa45551977649c0/kiwipiepy-0.24.1-cp39-abi3-macosx_10_14_x86_64.whl", hash = "sha256:360844cdbcf089ec5086044597c67f3250cb09872963651f13a93cea22200b75", size = 15200604, upload-time = "2026-10-20T16:31:06.324Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/12/ff0a659ef08977f86a73a156fafa3b7d251675d01ea3ef22869dd7e79e9c/kiwipiepy-0.24.1-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:be0544b23b8ea1be28a29358e4349289872b19e8ca25f57638c42f40d7441dbe", size = 5887287, upload-time = "2026-10-20T16:15:24.444Z" },
-    { url = "https://files.pythonhosted.org/packages/2d/ed/06573eba1a21c1c17ee76e9c4e6bab121ae389fdd9177d7176296e744c85/kiwipiepy-0.24.1-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:c619e0fe324d0bfe3cf1a87938fd5b82f4c10ec72a2beaee87cc53a98346b947", size = 5232429, upload-time = "2026-10-20T16:31:58.478Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/76/e83bd30d87ae92e3d45646e50228e733af86588db1f94c9f1cd9f219deda/kiwipiepy-0.24.1-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b3574fa8092078fba4cbdd050217e63d131c191cac5b60b639a6b3e73719c149", size = 11675082, upload-time = "2026-10-20T16:53:27.882Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/75/131a0981e410e55e6f65d6b34e15a2e20f670055b48867910c1f2255f420/kiwipiepy-0.24.1-cp39-abi3-win_amd64.whl", hash = "sha256:c74bbe35d893a28019b1fbaad59b0f481337f3d7e05d577d4f4f891dcd19f138", size = 3720553, upload-time = "2026-10-20T16:35:36.406Z" },
+    { url = "https://files.pythonhosted.org/packages/44/4f/7535ccf9dde81db4ff17021e462d113e51cb128d43b0bc0eab449a4f082c/kiwipiepy-0.25.1-cp39-abi3-macosx_10_14_x86_64.whl", hash = "sha256:6dcaaa9cce9252b8a9a5678a8809f047073279f741db5672480b92ab55501ff7", size = 15586714, upload-time = "2026-11-20T09:54:15.876Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/62/62dbc6cd3e78c3e5f9df51ec93f81e35f50f788afcef5d5fb11fd01be7c1/kiwipiepy-0.25.1-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:98e29d6a2cff85387a81d5eb4806f0c8f532b8cc3affd7607e29ba4b0c0f8dbc", size = 6199869, upload-time = "2026-11-20T09:43:05.574Z" },
+    { url = "https://files.pythonhosted.org/packages/68/c1/3e8c970c5851d6f2343901c27c43f3f44417da131a9b375fdf335d412f69/kiwipiepy-0.25.1-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:de73aefea97f71504c7dd37c8e3d583150e9e1d11629cbc3056f39cbe5d80a40", size = 5408802, upload-time = "2026-11-20T09:59:28.619Z" },
+    { url = "https://files.pythonhosted.org/packages/29/e2/5a69d9be4eddf86efe2c4cbed7ced33b864270bedd1dedb71e7a1282e231/kiwipiepy-0.25.1-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:393bfd8b13c4cd3efa2a982c0ab85d72ca7a46098d41471bedd613d2beb8d634", size = 11857393, upload-time = "2026-11-20T10:17:06.888Z" },
+    { url = "https://files.pythonhosted.org/packages/ea/f9/e544465e4f281dd702d655e5861152d6687b07a17278c5da3b63937fd58f/kiwipiepy-0.25.1-cp39-abi3-win_amd64.whl", hash = "sha256:8649045f623db1531ffd1d3c083d030b0b2ecdee6a7cfbd9597fa15827cff478", size = 3935017, upload-time = "2026-11-20T09:58:33.19Z" },
 ]
 
 [[package]]
 name = "kiwipiepy-model"
-version = "0.24.0"
+version = "0.25.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b8/b8/38c99548461844e0be45073cc84c58678024ccb8b5930cabfbaf2bbbe081/kiwipiepy_model-0.24.0.tar.gz", hash = "sha256:55c99505984e4fd99a08ff2aed8abe95be6911d61a132102eef40f63418e1d21", size = 87880791, upload-time = "2026-09-25T17:03:00.04Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/f0/b6f20a1043b540dc4dca0e9555786788c7b7a9ae53a2150a264e15948ac7/kiwipiepy_model-0.25.0.tar.gz", hash = "sha256:a0636ca58dd1b058747dff5199f3e90e21c92822abb805cc0786895896e59bef", size = 87880618, upload-time = "2026-11-20T08:10:10.673Z" }
 
 [[package]]
 name = "language-tags"
