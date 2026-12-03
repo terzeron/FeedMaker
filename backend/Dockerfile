@@ -4,6 +4,10 @@
 # Runtime keeps only what the app needs at run time: chromium(+driver), gosu, curl
 # (HEALTHCHECK), and the *runtime* shared libs for poppler/heif/cairo native wheels.
 
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS libxml2-security
+COPY backend/security/libxml2 /security/
+RUN sh /security/build.sh
+
 # uv.lock 전체가 바뀌어도 같은 Camoufox 버전이면 다운로드 캐시를 재사용한다.
 # 별도 stage의 출력 파일 내용만 다음 stage의 캐시 키에 포함한다.
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS camoufox-version
@@ -93,6 +97,11 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     mv /usr/lib/chromium/chrome_crashpad_handler.wrapper /usr/lib/chromium/chrome_crashpad_handler && \
     chmod +x /usr/lib/chromium/chrome_crashpad_handler && \
     rm -rf /var/lib/apt/lists/*
+
+COPY --from=libxml2-security /out/*.deb /tmp/security-libxml2/
+COPY --from=libxml2-security /out/libxml2-security-backport.json /usr/share/doc/libxml2/security-backport.json
+RUN dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libxml2)" le '2.12.7+dfsg+really2.9.14-2.1+deb13u3+security20261203.1' && \
+    dpkg -i /tmp/security-libxml2/*.deb && rm -rf /tmp/security-libxml2
 
 # Runtime 의존성은 builder의 uv.lock으로 설치한다. 사용하지 않는 system pip는 제외한다.
 RUN python -m pip uninstall --yes pip && rm -rf /usr/local/lib/python3.12/ensurepip

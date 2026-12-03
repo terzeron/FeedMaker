@@ -1,0 +1,15 @@
+{
+  "cve": "CVE-2026-6653",
+  "source_package": "libxml2",
+  "debian_source_version": "2.12.7+dfsg+really2.9.14-2.1+deb13u3",
+  "patched_version": "2.12.7+dfsg+really2.9.14-2.1+deb13u3+security20261203.1",
+  "upstream_fix": "https://github.com/GNOME/libxml2/commit/463bbeeca1805b5c4828f50d0fefc4eebaf620df",
+  "patch_source": "https://archive.ubuntu.com/ubuntu/pool/main/libx/libxml2/libxml2_2.9.14+dfsg-1.3ubuntu3.10.debian.tar.xz",
+  "patch_archive_sha256": "d2d821830eb60edbcfcbe30e2827420e9e439e98c85c812352969cdda764d60b",
+  "patch_sha256": "6c2b8a7b6fa470efcb1854e5c73bd7e1ae1663d8b111e27ce9232bbc1fe44f54",
+  "soname": "libxml2.so.2",
+  "test_fixtures_url": "https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.14.tar.xz",
+  "test_fixtures_sha256": "60d74a257d1ccec0475e749cba2f21559e48139efba6ff28224357c7c798dfee",
+  "required_test": "make -C builddir/main -j2 check",
+  "scanner_note": "Debian vendor data may still flag this locally patched version; this record does not suppress findings."
+}
