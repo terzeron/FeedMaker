@@ -175,6 +175,33 @@ def print_new_url(url: str, new_url: str, new_number: int) -> None:
         print(f"New number: {new_number}")
 
 
+DOMAIN_NUMBER_PATTERN = r"^(?P<pre>.*\D)(?P<num>\d+)(?P<post>\..+)$"
+
+
+def find_stale_feed_list(site_url: str, group_dir_path: Path) -> list[tuple[str, str]]:
+    """site_config.json과 번호만 다른 도메인을 list_url_list에 쓰는 피드를 찾는다.
+
+    site_config.json만 갱신되고 conf.json이 옛 도메인에 남으면 사이트 검사는 성공하지만 수집은 실패한다.
+    """
+    m = re.search(DOMAIN_NUMBER_PATTERN, URL.get_url_domain(site_url))
+    if not m:
+        return []
+    pre, num, post = m.group("pre"), int(m.group("num")), m.group("post")
+    stale_feed_list: list[tuple[str, str]] = []
+    for conf_file_path in sorted(group_dir_path.glob("*/conf.json")):
+        try:
+            data = json.loads(conf_file_path.read_text(encoding="utf-8"))
+            list_url_list = data["configuration"]["collection"]["list_url_list"]
+        except (OSError, ValueError, KeyError, TypeError):
+            LOGGER.warning("can't read list_url_list from '%s'", conf_file_path)
+            continue
+        for list_url in list_url_list:
+            m2 = re.search(DOMAIN_NUMBER_PATTERN, URL.get_url_domain(list_url))
+            if m2 and m2.group("pre") == pre and m2.group("post") == post and int(m2.group("num")) != num:
+                stale_feed_list.append((conf_file_path.parent.name, list_url))
+    return stale_feed_list
+
+
 def get_domain_hint_from_cookies(url: str) -> str:
     """쿠키 파일에서 현재 URL보다 높은 번호의 도메인을 탐색한다."""
     cookie_file = Path.cwd() / "cookies.headlessbrowser.json"
@@ -238,6 +265,13 @@ def main() -> int:
                 else:
                     print("can't get new url from old url")
 
+        return -1
+
+    stale_feed_list = find_stale_feed_list(url, Path.cwd())
+    if stale_feed_list:
+        print(f"{len(stale_feed_list)} feed(s) still use old domain; run 'update_manga_site.py {num}'")
+        for feed_name, list_url in stale_feed_list:
+            print(f"- {feed_name}: {list_url}")
         return -1
 
     print("Ok")
