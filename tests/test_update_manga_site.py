@@ -39,10 +39,14 @@ class TestUpdateMangaSite(unittest.TestCase):
         self.process_patcher = patch("utils.update_manga_site.Process.exec_cmd")
         self.mock_process = self.process_patcher.start()
         self.mock_process.return_value = ("", "")
+        self.git_patcher = patch("utils.update_manga_site.run_git")
+        self.mock_git = self.git_patcher.start()
+        self.mock_git.return_value = (False, "")
 
     def tearDown(self):
         """Clean up after each test method."""
         self.process_patcher.stop()
+        self.git_patcher.stop()
         os.chdir(self.original_cwd)
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
@@ -239,7 +243,7 @@ class TestUpdateMangaSite(unittest.TestCase):
             json.dump(feed_config, f)
 
         # Mock git error
-        self.mock_process.return_value = ("", "git error")
+        self.mock_git.return_value = (False, "git error")
 
         result = update_domain(test_run=False, new_number=456)
 
@@ -521,6 +525,51 @@ class TestCleanupFeedDirectoryFileNotFoundError(unittest.TestCase):
             with patch.object(Path, "unlink", mock_unlink):
                 # Should not raise, caught by except FileNotFoundError
                 cleanup_feed_directory(feed_dir)
+
+
+class TestGitHelpers(unittest.TestCase):
+    """git 호출은 Process allowlist를 거치지 않고, 무시 대상 파일은 add하지 않는다"""
+
+    def test_git_add_file_skips_ignored_file(self):
+        from utils.update_manga_site import git_add_file
+
+        with patch("utils.update_manga_site.run_git", return_value=(True, "")) as mock_git:
+            git_add_file(Path("wtwt_4957/conf.json"))
+
+        mock_git.assert_called_once_with(["check-ignore", "-q", "--", "wtwt_4957/conf.json"])
+
+    def test_git_add_file_adds_tracked_file(self):
+        from utils.update_manga_site import git_add_file
+
+        with patch("utils.update_manga_site.run_git", side_effect=[(False, ""), (True, "")]) as mock_git:
+            git_add_file(Path("feed/conf.json"))
+
+        self.assertEqual(mock_git.call_args_list[1].args[0], ["add", "--", "feed/conf.json"])
+
+    def test_git_commit_passes_message_as_single_arg(self):
+        from utils.update_manga_site import git_commit
+
+        with patch("utils.update_manga_site.run_git", return_value=(True, "")) as mock_git:
+            git_commit("https://wftoon240.com/cl?toon=1")
+
+        mock_git.assert_called_once_with(["commit", "-m", "modify site url to https://wftoon240.com/cl?toon=1"])
+
+    def test_run_git_executes_real_git(self):
+        from utils.update_manga_site import run_git
+
+        temp_dir = tempfile.mkdtemp()
+        original_cwd = os.getcwd()
+        try:
+            os.chdir(temp_dir)
+            ok, _ = run_git(["init", "-q"])
+            self.assertTrue(ok)
+            Path(".gitignore").write_text("ignored_*/\n")
+            Path("ignored_1").mkdir()
+            self.assertTrue(run_git(["check-ignore", "-q", "--", "ignored_1/conf.json"])[0])
+            self.assertFalse(run_git(["check-ignore", "-q", "--", "feed/conf.json"])[0])
+        finally:
+            os.chdir(original_cwd)
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

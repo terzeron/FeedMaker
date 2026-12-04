@@ -5,6 +5,7 @@ import sys
 import re
 import json
 import getopt
+import subprocess
 import logging.config
 from pprint import pprint
 from typing import Any
@@ -80,12 +81,29 @@ def save_site_config(site_config: dict[str, Any], site_config_path: Path, test_r
             temp_site_conf_file_path.rename(site_config_path)
 
 
+def run_git(args: list[str]) -> tuple[bool, str]:
+    """git을 직접 실행해 (성공 여부, stderr)를 돌려준다.
+
+    Process.exec_cmd는 피드 설정이 실행할 명령을 allowlist로 제한하고, git은 그 목록에 없다.
+    피드 설정에 git 실행을 열지 않도록 allowlist는 그대로 두고 여기서만 직접 실행한다.
+    """
+    try:
+        p = subprocess.run(["git", *args], cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", check=False)
+    except OSError as e:
+        return False, str(e)
+    return p.returncode == 0, p.stderr.strip()
+
+
 def git_add_file(file_path: Path) -> None:
     """Add file to git."""
-    git_cmd = f"git add {file_path}"
-    _, error = Process.exec_cmd(git_cmd)
-    if error:
-        LOGGER.error("can't execute a command '%s', %r", git_cmd, error)
+    # 배치 임시 피드(wtwt_<id> 등)는 .gitignore 대상이라 add하면 실패한다.
+    is_ignored, _ = run_git(["check-ignore", "-q", "--", str(file_path)])
+    if is_ignored:
+        LOGGER.info("skip git add for ignored file '%s'", file_path)
+        return
+    ok, error = run_git(["add", "--", str(file_path)])
+    if not ok:
+        LOGGER.error("can't add '%s' to git, %r", file_path, error)
 
 
 def update_feed_config(conf_file_path: Path, new_number: int, test_run: bool) -> None:
@@ -173,10 +191,9 @@ def process_feed_directory(entry_path: Path, new_number: int, test_run: bool) ->
 
 def git_commit(new_url: str) -> None:
     """Commit changes to git."""
-    git_cmd = f"git commit -m 'modify site url to {new_url}'"
-    _, error = Process.exec_cmd(git_cmd)
-    if error:
-        LOGGER.error("can't execute a command '%s', %r", git_cmd, error)
+    ok, error = run_git(["commit", "-m", f"modify site url to {new_url}"])
+    if not ok:
+        LOGGER.error("can't commit to git, %r", error)
 
 
 def update_domain(test_run: bool, new_number: int) -> bool:
