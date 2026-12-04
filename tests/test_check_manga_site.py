@@ -691,5 +691,70 @@ class TestMainDomainHintFromCookies(unittest.TestCase):
         self.assertEqual(result, -1)
 
 
+class TestFindStaleFeedList(unittest.TestCase):
+    """site_config.json과 번호만 다른 옛 도메인을 쓰는 피드 탐지"""
+
+    def _write_feed(self, base: Path, name: str, list_url_list: list[str]) -> None:
+        feed_dir = base / name
+        feed_dir.mkdir()
+        conf = {"configuration": {"collection": {"list_url_list": list_url_list}}}
+        (feed_dir / "conf.json").write_text(json.dumps(conf))
+
+    def test_detects_feed_on_old_domain_number(self) -> None:
+        import tempfile as _tempfile
+        from utils.check_manga_site import find_stale_feed_list
+
+        with _tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            self._write_feed(base, "old_feed", ["https://wftoon239.com/list?toon=1"])
+            self._write_feed(base, "new_feed", ["https://wftoon240.com/cl?toon=2"])
+            result = find_stale_feed_list("https://wftoon240.com/cl?toon=12683", base)
+
+        self.assertEqual(result, [("old_feed", "https://wftoon239.com/list?toon=1")])
+
+    def test_ignores_other_site_and_broken_config(self) -> None:
+        import tempfile as _tempfile
+        from utils.check_manga_site import find_stale_feed_list
+
+        with _tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            self._write_feed(base, "other_site", ["https://other12.net/list?toon=1"])
+            (base / "broken").mkdir()
+            (base / "broken" / "conf.json").write_text("{")
+            (base / "no_conf").mkdir()
+            result = find_stale_feed_list("https://wftoon240.com/cl?toon=12683", base)
+
+        self.assertEqual(result, [])
+
+    def test_no_number_in_site_domain(self) -> None:
+        import tempfile as _tempfile
+        from utils.check_manga_site import find_stale_feed_list
+
+        with _tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            self._write_feed(base, "feed", ["https://example.com/list"])
+            result = find_stale_feed_list("https://example.com/list", base)
+
+        self.assertEqual(result, [])
+
+    @patch("utils.check_manga_site.get")
+    def test_main_fails_when_feed_uses_old_domain(self, mock_get: MagicMock) -> None:
+        import tempfile as _tempfile
+        from utils.check_manga_site import main
+
+        mock_get.return_value = (True, "response body", "")
+        with _tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            (base / "site_config.json").write_text(json.dumps({"url": "https://wftoon240.com/cl?toon=1", "keyword": "k"}))
+            self._write_feed(base, "old_feed", ["https://wftoon239.com/list?toon=1"])
+            with patch("pathlib.Path.cwd", return_value=base), patch("sys.stdout") as fake_out:
+                result = main()
+            output = "".join(call.args[0] for call in fake_out.write.call_args_list)
+
+        self.assertEqual(result, -1)
+        self.assertIn("old_feed", output)
+        self.assertIn("update_manga_site.py 240", output)
+
+
 if __name__ == "__main__":
     unittest.main()
