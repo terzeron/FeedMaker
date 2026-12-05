@@ -572,5 +572,14 @@ class TestGitHelpers(unittest.TestCase):
             shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+class TestUpdateUrlPatternLeadingNumber(unittest.TestCase):
+    def test_leading_number_domain_keeps_zero_padding(self) -> None:
+        """grtoon처럼 번호가 도메인 맨 앞에 오면 자릿수를 유지해 바꾼다."""
+        from utils.update_manga_site import update_url_pattern
+
+        self.assertEqual(update_url_pattern("https://006.grtoon.com/webtoon/11925.html", 7), "https://007.grtoon.com/webtoon/11925.html")
+        self.assertEqual(update_url_pattern("https://006.grtoon.com/", 12), "https://012.grtoon.com/")
+
+
 if __name__ == "__main__":
     unittest.main()

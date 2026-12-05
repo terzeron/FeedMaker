@@ -10,7 +10,7 @@ from utils.search_manga_site import EleventoonSite, FunbeSite, JoatoonSite, Meth
 import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
-from utils.search_manga_site import WfwfSite, SbxhSite, WtwtSite, BlacktoonSite, TorrentJokSite, TorrentZotaSite, TorrentTopSite, MzgtoonSite, SearchFetchError
+from utils.search_manga_site import WfwfSite, SbxhSite, WtwtSite, BlacktoonSite, GrtoonSite, TorrentJokSite, TorrentZotaSite, TorrentTopSite, MzgtoonSite, SearchFetchError
 from bin.feed_maker_util import NotFoundConfigFileError
 import io
 
@@ -1011,6 +1011,57 @@ class TestBlacktoonSite(SiteTestBase):
         with patch.object(BlacktoonSite, "get_data_from_site", side_effect=lambda url="": responses.get(url, "")):
             with self.assertRaises(SearchFetchError):
                 site.search("독보소요")
+
+
+class TestGrtoonSite(SiteTestBase):
+    ONGOING = '[{"id": 1, "public_id": "11925", "title": "마인화산"}, {"id": 2, "public_id": "1", "title": "다른 작품"}]'
+    COMPLETED = '[{"id": 3, "public_id": "939", "title": "귀도호가록"}, {"id": 1, "public_id": "11925", "title": "마인화산"}]'
+
+    def _site(self):
+        self._create_site_config("grtoon", _make_config(url="https://006.grtoon.com/webtoon/11925.html", render_js=True))
+        return GrtoonSite("grtoon")
+
+    def _responses(self, **override):
+        responses = {"https://006.grtoon.com/catalog-data/webtoon-ongoing.json": self.ONGOING, "https://006.grtoon.com/catalog-data/webtoon-completed.json": self.COMPLETED}
+        responses.update(override)
+        return lambda url="": responses.get(url, "")
+
+    def test_init_disables_render_js(self):
+        self.assertFalse(self._site().render_js)
+
+    def test_search_reads_catalog_files(self):
+        site = self._site()
+        with patch.object(GrtoonSite, "get_data_from_site", side_effect=self._responses()):
+            result = site.search("마인")
+        self.assertEqual(result.count("https://006.grtoon.com/webtoon/11925.html"), 1)
+        self.assertIn("마인화산", result)
+        self.assertNotIn("다른 작품", result)
+        self.assertNotIn("귀도호가록", result)
+
+    def test_search_finds_completed_work(self):
+        site = self._site()
+        with patch.object(GrtoonSite, "get_data_from_site", side_effect=self._responses()):
+            result = site.search("귀도")
+        self.assertIn("https://006.grtoon.com/webtoon/939.html", result)
+
+    def test_search_accepts_json_in_pre_tag(self):
+        site = self._site()
+        wrapped = "<html><head></head><body><pre>" + self.ONGOING + "</pre></body></html>"
+        with patch.object(GrtoonSite, "get_data_from_site", side_effect=self._responses(**{"https://006.grtoon.com/catalog-data/webtoon-ongoing.json": wrapped})):
+            result = site.search("마인")
+        self.assertIn("https://006.grtoon.com/webtoon/11925.html", result)
+
+    def test_search_raises_when_catalog_is_empty(self):
+        site = self._site()
+        with patch.object(GrtoonSite, "get_data_from_site", side_effect=self._responses(**{"https://006.grtoon.com/catalog-data/webtoon-completed.json": ""})):
+            with self.assertRaises(SearchFetchError):
+                site.search("마인")
+
+    def test_search_raises_on_non_json_response(self):
+        site = self._site()
+        with patch.object(GrtoonSite, "get_data_from_site", side_effect=self._responses(**{"https://006.grtoon.com/catalog-data/webtoon-ongoing.json": "<html>challenge</html>"})):
+            with self.assertRaises(SearchFetchError):
+                site.search("마인")
 
 
 class TestTorrentJokSite(SiteTestBase):
