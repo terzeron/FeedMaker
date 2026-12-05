@@ -175,7 +175,8 @@ def print_new_url(url: str, new_url: str, new_number: int) -> None:
         print(f"New number: {new_number}")
 
 
-DOMAIN_NUMBER_PATTERN = r"^(?P<pre>.*\D)(?P<num>\d+)(?P<post>\..+)$"
+# pre는 비어도 된다: grtoon은 번호가 도메인 맨 앞에 온다(006.grtoon.com).
+DOMAIN_NUMBER_PATTERN = r"^(?P<pre>(?:.*\D)?)(?P<num>\d+)(?P<post>\..+)$"
 
 
 def find_stale_feed_list(site_url: str, group_dir_path: Path) -> list[tuple[str, str]]:
@@ -212,7 +213,7 @@ def get_domain_hint_from_cookies(url: str) -> str:
     except (json.JSONDecodeError, OSError):
         return ""
     current_domain = URL.get_url_domain(url)
-    m = re.search(r"^(?P<pre>.*\D)(?P<num>\d+)(?P<post>\..+)$", current_domain)
+    m = re.search(DOMAIN_NUMBER_PATTERN, current_domain)
     if not m:
         return ""
     pre, num, post = m.group("pre"), int(m.group("num")), m.group("post")
@@ -220,7 +221,7 @@ def get_domain_hint_from_cookies(url: str) -> str:
     best_domain = ""
     for cookie in cookies:
         domain = cookie.get("domain", "").lstrip(".")
-        m2 = re.search(r"^(?P<pre>.*\D)(?P<num>\d+)(?P<post>\..+)$", domain)
+        m2 = re.search(DOMAIN_NUMBER_PATTERN, domain)
         if m2 and m2.group("pre") == pre and m2.group("post") == post:
             cookie_num = int(m2.group("num"))
             if cookie_num > best_num:

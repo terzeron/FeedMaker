@@ -613,6 +613,52 @@ class TorrentTipSite(Site):
         self.url_postfix = "/search?q=" + encoded_keyword
 
 
+class GrtoonSite(Site):
+    """검색 결과를 JS가 카탈로그 JSON(webtoon-ongoing.json, webtoon-completed.json)에서 그리는 사이트.
+
+    작품 id(public_id)와 URL 체계(/webtoon/{id}.html)는 블랙툰과 같다. 두 파일을 직접 받아 제목으로 거른다.
+    """
+
+    CATALOG_PATHS = ("/catalog-data/webtoon-ongoing.json", "/catalog-data/webtoon-completed.json")
+
+    def __init__(self, site_name: str = "") -> None:
+        super().__init__(site_name)
+        # 카탈로그 파일은 정적 JSON이라 JS 렌더링이 필요 없다
+        self.render_js = False
+
+    def search(self, keyword: str = "") -> str:
+        LOGGER.debug(f"# search(keyword={keyword})")
+        result_list: list[str] = []
+        seen_ids: set[str] = set()
+        for path in self.CATALOG_PATHS:
+            url = self.get_base_url() + path
+            content = self.get_data_from_site(url)
+            if not content:
+                raise SearchFetchError(f"no response from {url}")
+            # headless 브라우저 응답은 JSON을 <pre>로 감싼다
+            if content.lstrip().startswith("<"):
+                pre = BeautifulSoup(content, "html.parser").find("pre")
+                if not pre:
+                    raise SearchFetchError(f"unexpected response without JSON from {url}")
+                content = pre.get_text()
+            try:
+                data = json.loads(content)
+            except ValueError as e:
+                raise SearchFetchError(f"invalid catalog JSON from {url}") from e
+            if not isinstance(data, list):
+                raise SearchFetchError(f"unexpected catalog format from {url}")
+            # 연재·완결 목록에 같은 작품이 함께 있을 수 있다
+            for item in data:
+                public_id = str(item.get("public_id", ""))
+                title = str(item.get("title", ""))
+                if not public_id or public_id in seen_ids or keyword not in title:
+                    continue
+                seen_ids.add(public_id)
+                link = escape_html(URL.concatenate_url(self.url_prefix, public_id + ".html"))
+                result_list.append(f'<div>\n<a href="{link}" target="_blank">{escape_html(title)}</a>\n</div>\n')
+        return "".join(result_list)
+
+
 class MzgtoonSite(Site):
     def __init__(self, site_name: str = "") -> None:
         super().__init__(site_name)
@@ -668,6 +714,7 @@ class SearchManager:
         (TorrentTipSite, "torrenttip"),
         (XtoonSite, "xtoon"),
         (BlacktoonSite, "blacktoon"),
+        (GrtoonSite, "grtoon"),
         (TorrentJokSite, "torrentjok"),
         (WfwfSite, "wfwf"),
         (SbxhSite, "sbxh"),

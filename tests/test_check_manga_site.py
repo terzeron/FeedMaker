@@ -637,6 +637,20 @@ class TestGetDomainHintFromCookies(unittest.TestCase):
         self.assertEqual(result, "")
 
 
+class TestGetDomainHintFromCookiesLeadingNumber(unittest.TestCase):
+    def test_leading_number_domain_found(self) -> None:
+        """grtoon처럼 번호가 도메인 맨 앞에 와도 더 높은 번호의 쿠키 도메인을 찾는다."""
+        from utils.check_manga_site import get_domain_hint_from_cookies
+        import tempfile
+
+        cookies = [{"domain": ".006.grtoon.com"}, {"domain": "007.grtoon.com"}, {"domain": "009.other.com"}]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "cookies.headlessbrowser.json").write_text(json.dumps(cookies), encoding="utf-8")
+            with patch("pathlib.Path.cwd", return_value=Path(tmpdir)):
+                result = get_domain_hint_from_cookies("https://006.grtoon.com/webtoon/11925.html")
+        self.assertEqual(result, "007.grtoon.com")
+
+
 class TestMainDomainHintFromCookies(unittest.TestCase):
     """main(): get_domain_hint_from_cookies가 domain을 반환할 때 (lines 225-227)"""
 
@@ -736,6 +750,20 @@ class TestFindStaleFeedList(unittest.TestCase):
             result = find_stale_feed_list("https://example.com/list", base)
 
         self.assertEqual(result, [])
+
+    def test_detects_feed_on_old_leading_number_domain(self) -> None:
+        """grtoon처럼 번호가 도메인 맨 앞에 오는 사이트도 옛 도메인 피드를 찾는다."""
+        import tempfile as _tempfile
+        from utils.check_manga_site import find_stale_feed_list
+
+        with _tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            self._write_feed(base, "old_feed", ["https://006.grtoon.com/webtoon/11925.html"])
+            self._write_feed(base, "new_feed", ["https://007.grtoon.com/webtoon/939.html"])
+            self._write_feed(base, "other_site", ["https://007.other.com/webtoon/1.html"])
+            result = find_stale_feed_list("https://007.grtoon.com/webtoon/4229.html", base)
+
+        self.assertEqual(result, [("old_feed", "https://006.grtoon.com/webtoon/11925.html")])
 
     @patch("utils.check_manga_site.get")
     def test_main_fails_when_feed_uses_old_domain(self, mock_get: MagicMock) -> None:
