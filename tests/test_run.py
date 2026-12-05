@@ -1565,3 +1565,24 @@ class TestPerFeedRunLog(unittest.TestCase):
             finally:
                 root.removeHandler(existing)
                 existing.close()
+
+
+class TestEntrypointLogsUnhandledException(unittest.TestCase):
+    """entrypoint: main()에서 새는 예외를 run.log에 남긴 뒤 다시 던진다(cron 메일 유지)."""
+
+    def test_logs_and_reraises(self):
+        from bin import run
+
+        error = RuntimeError("db failure")
+        with patch.object(run, "main", side_effect=error), self.assertLogs(run.LOGGER, level="ERROR") as cm:
+            with self.assertRaises(RuntimeError) as ctx:
+                run.entrypoint()
+        self.assertIs(ctx.exception, error)
+        self.assertEqual(len(cm.records), 1)
+        self.assertIs(cm.records[0].exc_info[1], error)
+
+    def test_returns_main_result(self):
+        from bin import run
+
+        with patch.object(run, "main", return_value=-1):
+            self.assertEqual(run.entrypoint(), -1)

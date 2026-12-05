@@ -439,5 +439,15 @@ def main() -> int:
     return 0 if result else -1
 
 
+def entrypoint() -> int:
+    # 처리되지 않은 예외는 stderr(cron 메일)로만 나가 run.log에 남지 않는다.
+    # chained traceback 전체를 run.log에 기록한 뒤 다시 던져 종료 코드와 메일을 유지한다.
+    try:
+        return main()
+    except Exception:
+        LOGGER.exception("run.py terminated by an unhandled exception")
+        raise
+
+
 if __name__ == "__main__":  # pragma: no cover
-    sys.exit(main())
+    sys.exit(entrypoint())
